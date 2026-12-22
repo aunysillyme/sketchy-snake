@@ -57,7 +57,7 @@
   let matchWins = { p1: 0, p2: 0 };
   let bestScore = parseInt(localStorage.getItem('sketchy_snake_best') || '0', 10);
   let combo = 0;
-  let comboTimer = null;
+  let comboUntil = 0;
   let gameInterval = null;
   let isRunning = false;
   let isPaused = false;
@@ -65,8 +65,8 @@
   let inkProjectiles = [];
   let erasers = [];
   let isGhostMode = false;
-  let ghostSecondsLeft = 0;
-  let ghostTimer = null;
+  let ghostUntil = 0;
+  let pausedAt = 0;
   let soundEnabled = true;
   let audioCtx = null;
 
@@ -689,25 +689,37 @@
 
   function activateGhostMode(seconds = 4) {
     isGhostMode = true;
-    ghostSecondsLeft = seconds;
-    clearInterval(ghostTimer);
+    const now = performance.now();
+    ghostUntil = now + seconds * 1000;
+    updateEffects(now);
+  }
 
+  // Resolve deadlines on game ticks, before scoring or collision checks.
+  function updateEffects(now) {
+    if (combo && now >= comboUntil) {
+      combo = 0;
+      hideComboBadge();
+    }
+    if (!isGhostMode) return;
     const badge = document.getElementById('power-badge');
-    if (badge) {
-      badge.textContent = `✨ GHOST ${ghostSecondsLeft}s`;
+    if (now >= ghostUntil) {
+      isGhostMode = false;
+      if (badge) badge.classList.remove('active');
+      updateTurnUI();
+    } else if (badge) {
+      badge.textContent = `✨ GHOST ${Math.ceil((ghostUntil - now) / 1000)}s`;
       badge.classList.add('active');
     }
+  }
 
-    ghostTimer = setInterval(() => {
-      ghostSecondsLeft--;
-      if (ghostSecondsLeft <= 0) {
-        isGhostMode = false;
-        clearInterval(ghostTimer);
-        if (badge) badge.classList.remove('active');
-      } else {
-        if (badge) badge.textContent = `✨ GHOST ${ghostSecondsLeft}s`;
-      }
-    }, 1000);
+  function clearEffects() {
+    isGhostMode = false;
+    ghostUntil = 0;
+    combo = 0;
+    comboUntil = 0;
+    hideComboBadge();
+    const badge = document.getElementById('power-badge');
+    if (badge) badge.classList.remove('active');
   }
 
   function updateInkButtonState() {
@@ -734,6 +746,7 @@
   function update() {
     if (!isRunning || isPaused) return;
     if (mode === 'online') return;
+    updateEffects(performance.now());
 
     direction = nextDirection;
     const head = { ...snake[0] };
@@ -1030,10 +1043,7 @@
     isRunning = false;
     isPaused = false;
     clearInterval(gameInterval);
-    clearInterval(ghostTimer);
-    clearTimeout(comboTimer);
-    hideComboBadge();
-    combo = 0;
+    clearEffects();
     particles = [];
     inkProjectiles = [];
     erasers = [];
@@ -1060,6 +1070,9 @@
     if (scoreLabel) scoreLabel.textContent = isVs ? 'P1 ✏️' : 'SCORE';
     if (bestLabel) bestLabel.textContent = isVs ? 'P2 ⚔️' : 'BEST';
 
+    const pause = document.getElementById('pause-btn');
+    pause.disabled = mode === 'online';
+    pause.textContent = '⏸ Pause';
     const soloBtn = document.getElementById('mode-solo-btn');
     const vsBtn = document.getElementById('mode-vs-btn');
     const onlineBtn = document.getElementById('mode-online-btn');
@@ -1099,14 +1112,10 @@
     snake2 = [];
     direction = 'RIGHT';
     nextDirection = 'RIGHT';
-    combo = 0;
     particles = [];
     inkProjectiles = [];
     erasers = [];
-    isGhostMode = false;
-    ghostSecondsLeft = 0;
-    clearInterval(ghostTimer);
-    hideComboBadge();
+    clearEffects();
     spawnFood();
     isRunning = true;
     isPaused = false;
@@ -1138,11 +1147,7 @@
   }
 
   function resetComboTimer() {
-    clearTimeout(comboTimer);
-    comboTimer = setTimeout(() => {
-      combo = 0;
-      hideComboBadge();
-    }, 4500);
+    comboUntil = performance.now() + 4500;
   }
 
   function showComboBadge() {
@@ -1213,16 +1218,10 @@
     direction = 'RIGHT';
     nextDirection = 'RIGHT';
     score = 0;
-    combo = 0;
     particles = [];
     inkProjectiles = [];
     erasers = [];
-    isGhostMode = false;
-    ghostSecondsLeft = 0;
-    clearInterval(ghostTimer);
-
-    const powerBadge = document.getElementById('power-badge');
-    if (powerBadge) powerBadge.classList.remove('active');
+    clearEffects();
 
     updateScoreUI();
     updateTurnUI();
@@ -1240,10 +1239,7 @@
   function gameOver(reason) {
     isRunning = false;
     clearInterval(gameInterval);
-    clearInterval(ghostTimer);
-    isGhostMode = false;
-    const powerBadge = document.getElementById('power-badge');
-    if (powerBadge) powerBadge.classList.remove('active');
+    clearEffects();
 
     if (score > bestScore) {
       bestScore = score;
@@ -1270,7 +1266,7 @@
     }
     isRunning = false;
     clearInterval(gameInterval);
-    clearInterval(ghostTimer);
+    clearEffects();
     const finishedPlayer = currentTurn;
     currentTurn = window.SketchyRules.nextPlayer(currentTurn);
     triggerHaptic([60, 50, 80]);
@@ -1287,8 +1283,7 @@
 
   function quitToModeScreen() {
     clearInterval(gameInterval);
-    clearInterval(ghostTimer);
-    clearTimeout(comboTimer);
+    clearEffects();
     if (mode === 'online' && window.SketchyNet) window.SketchyNet.leave();
     isRunning = false;
     isPaused = false;
@@ -1309,7 +1304,15 @@
   }
 
   function togglePause() {
-    if (!isRunning) return;
+    if (!isRunning || mode === 'online') return;
+    const now = performance.now();
+    if (isPaused) {
+      const duration = now - pausedAt;
+      if (isGhostMode) ghostUntil += duration;
+      if (combo) comboUntil += duration;
+    } else {
+      pausedAt = now;
+    }
     isPaused = !isPaused;
     const pauseBtn = document.getElementById('pause-btn');
     if (pauseBtn) pauseBtn.textContent = isPaused ? '▶ Resume' : '⏸ Pause';
